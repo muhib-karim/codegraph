@@ -1,4 +1,18 @@
-<p align="center"><img src="docs/assets/banner.svg" alt="codegraph" width="100%"></p>
+<p align="center"><img src="docs/assets/brand/banner.png" alt="codegraph" width="100%"></p>
+
+<!-- vet-brand-kit:start -->
+<p align="center">
+  <img src="docs/assets/brand/logo.svg" alt="CodeGraph logo" width="60" height="60">
+</p>
+
+<p align="center">
+  <a href="https://muhib-karim.github.io/codegraph/"><img src="docs/assets/brand/btn-site.svg" alt="Live Site"></a>
+  <a href="#usage"><img src="docs/assets/brand/btn-quickstart.svg" alt="Quickstart"></a>
+  <a href="#architecture"><img src="docs/assets/brand/btn-architecture.svg" alt="Queries"></a>
+  <a href="SECURITY.md"><img src="docs/assets/brand/btn-security.svg" alt="Security"></a>
+</p>
+<!-- vet-brand-kit:end -->
+
 
 # codegraph
 
@@ -45,6 +59,13 @@ from a bundled index of this repository's test fixtures; no backend.*
 | Which classes inherit from it? | `inherits` | `inherits` | Class declaring the inheritance edge |
 | What appears unused? | `dead-code` | `dead_code` | Candidate declaration |
 | Is this snapshot current? | `stats` (stored metadata) | `index_status` (SHA-256 staleness) | File starts and coverage counts |
+
+
+<!-- vet-poster:start -->
+<p align="center">
+  <img src="docs/assets/brand/poster.png" alt="CodeGraph architecture overview" width="100%">
+</p>
+<!-- vet-poster:end -->
 
 ## Install
 

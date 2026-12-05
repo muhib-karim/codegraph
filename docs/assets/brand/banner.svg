@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="CodeGraph: Index Python, Java, TypeScript, and JavaScript into an embedded graph for callers, dead-code, and impact queries.">
+  <rect width="1280" height="360" rx="10" fill="#F6F4EE"/>
+  <rect x="0" y="0" width="14" height="360" fill="#0E7490"/>
+  <text x="64" y="106" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="44" font-weight="700" fill="#15181C">CodeGraph</text>
+  <text x="64" y="156" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="400" fill="#4B5563">Index Python, Java, TypeScript, and JavaScript into an</text>
+  <text x="64" y="188" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="400" fill="#0E7490">embedded graph for callers, dead-code, and impact queries.</text>
+  
+  <g transform="translate(64, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#EAE5DA"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">4 Languages</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">Python, Java, TypeScript, JS</text>
+  </g>
+  <g transform="translate(358, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#EAE5DA"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">Embedded Graph</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">Zero external database server</text>
+  </g>
+  <g transform="translate(652, 244)">
+    <rect x="0" y="0" width="276" height="74" rx="6" fill="#EAE5DA"/>
+    <text x="18" y="33" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">File:Line Proof</text>
+    <text x="18" y="56" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">Callers, inheritance, blast</text>
+  </g>
+  <g transform="translate(1000, 76) scale(0.82)">
+    
+        <rect x="0" y="0" width="256" height="256" rx="12" fill="#15181C"/>
+        <rect x="50" y="54" width="52" height="52" rx="8" fill="#0E7490"/>
+        <rect x="154" y="54" width="52" height="52" rx="8" fill="#B45309"/>
+        <rect x="102" y="150" width="52" height="52" rx="8" fill="#F6F4EE"/>
+        <polygon points="102,76 154,76 154,84 102,84" fill="#F6F4EE" fill-opacity="0.45"/>
+        <polygon points="74,106 84,106 116,150 106,150" fill="#F6F4EE" fill-opacity="0.45"/>
+  </g>
+</svg>

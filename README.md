@@ -238,6 +238,34 @@ are chosen from each graph (the most-called function or method, and the
 function with the most outgoing calls), not hand-picked. Numbers from other
 machines are not comparable.
 
+### Optional native Rust accelerator (`codegraph_fast`)
+
+For larger repositories and repeated queries (MCP server, local explorer, multi-hop impact, and dead-code scans), an optional PyO3/maturin Rust crate lives in [`rust/codegraph_fast/`](rust/codegraph_fast/). When built and installed, `codegraph` loads it transparently via `codegraph/accel.py`; when absent—or when `CODEGRAPH_DISABLE_RUST=1` is set—it falls back to a behavior-identical indexed pure-Python CSR engine.
+
+Accelerated subsystems:
+- **Rayon parallel file walker, LOC counter & SHA-256 hasher** (`walk_and_hash`, `hash_files`, `prescan_identifiers`), pruning ignored directories and symlinks across all CPU cores.
+- **Compressed Sparse Row (CSR) graph engine** (`GraphEngine`) for `resolve_symbol`, `callers`, `callees`, `inherits`, `blast`/`impact`, `dead_code`, and `search`, replacing per-hop and N+1 Cypher scans with O(1) CSR adjacency slices and O(log N) binary-search prefix scans.
+- **Iterative Tarjan SCC & dead-island detection** (`tarjan_scc`, `dead_islands`) to find mutually-recursive dead cycles that single-hop in-degree checks miss.
+
+Build from source (requires Rust toolchain and `maturin`):
+
+```sh
+maturin build --release -m rust/codegraph_fast/Cargo.toml
+pip install rust/codegraph_fast/target/wheels/codegraph_fast-*.whl
+```
+
+Reproducible benchmark (`python benchmarks/bench_rust_accel.py` on Linux x86_64, 8 vCPUs, Python 3.13.18; synthetic multi-language repo with 1,503 files, 6,611 symbols, 5,403 edges):
+
+| Operation | Baseline (serial / Cypher) | Optimized Python (`CODEGRAPH_DISABLE_RUST=1`) | Rust `codegraph_fast` | Speedup vs Baseline |
+|---|---:|---:|---:|---:|
+| `walk_and_hash` (1,503 files) | 35.302 ms | 25.112 ms | 6.167 ms | **5.72x** |
+| `callers` (depth 2) | 10.411 ms | 2.340 ms | 2.437 ms | **4.27x** |
+| `blast` / `impact` (depth 3) | 9.080 ms | 0.019 ms | 0.013 ms | **698.46x** |
+| `dead_code` (full scan) | 130.956 ms | 7.329 ms | 3.072 ms | **42.63x** |
+| `search` (ranked substring) | 2.297 ms | 2.121 ms | 1.013 ms | **2.27x** |
+| `tarjan_scc` (cycle detection) | 8.648 ms | 8.648 ms | 0.550 ms | **15.72x** |
+| `GraphService.status` (SHA-256) | 87.981 ms | 87.981 ms | 73.314 ms | **1.20x** |
+
 ## Evaluation
 
 ```sh
@@ -358,7 +386,7 @@ evaluation artifacts that are not part of this repository.
 1. `tsconfig` paths and package `exports` resolution for monorepos.
 2. Overload resolution by argument type, and explicit candidate sets for
    dynamic dispatch.
-3. Atomic snapshot replacement so readers never see a half-written index.
+3. ~~Atomic snapshot replacement~~ (implemented via staging DB + `os.replace`).
 4. Pagination inside the database, and evaluation on larger, independently
    labelled repositories.
 

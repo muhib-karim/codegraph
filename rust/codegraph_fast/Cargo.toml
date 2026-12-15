@@ -1,0 +1,26 @@
+[package]
+name = "codegraph_fast"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust parallel walker, CSR graph engine, and Tarjan SCC accelerator for codegraph"
+license = "MIT"
+
+[lib]
+name = "codegraph_fast"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+extension-module = ["dep:pyo3", "pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.25", optional = true }
+rayon = "1.10"
+sha2 = "0.10"
+walkdir = "2.5"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

@@ -26,8 +26,13 @@ class Explorer:
         self.db, self.conn = store.connect(db_path)
         self.meta = queries.meta(self.conn)
         if int(self.meta.get("schema_version", "-1")) != SCHEMA_VERSION:
+            self.close()
             raise BadRequest("Unsupported graph schema version")
         self.root = Path(self.meta["repo_root"]).resolve()
+
+    def close(self) -> None:
+        self.conn.close()
+        self.db.close()
 
     def rows(self, statement: str, params: Record | None = None) -> list[Any]:
         rows: list[Any] = self.conn.execute(statement, params or {}).get_all()
@@ -298,6 +303,7 @@ class Explorer:
             raise BadRequest("Source range out of bounds")
         if (
             not path
+            or "\x00" in path
             or path.startswith("/")
             or "\\" in path
             or any(part in ("..", ".git", "") for part in path.split("/"))

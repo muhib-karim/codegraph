@@ -130,7 +130,9 @@ def make_server(db_path: str, port: int = 8765) -> ThreadingHTTPServer:
 
         do_PUT = do_DELETE = do_PATCH = do_POST
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server._codegraph_viewer = viewer  # type: ignore[attr-defined]
+    return server
 
 
 def serve(db_path: str, port: int = 8765) -> None:
@@ -150,3 +152,6 @@ def serve(db_path: str, port: int = 8765) -> None:
     finally:
         signal.signal(signal.SIGTERM, previous)
         server.server_close()
+        viewer = getattr(server, "_codegraph_viewer", None)
+        if viewer is not None:
+            viewer.close()

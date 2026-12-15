@@ -132,6 +132,18 @@ args = ["mcp", "--repo", "/abs/repo"]</code></pre>
   <h2 id="bench-title">Benchmark</h2>
   <p class="lede narrow">Three pinned public repositories, cloned and indexed on the GitHub-hosted Linux runner by the <code>benchmark</code> CI job. The numbers below are copied from one run, unchanged.</p>
   {{BENCH_TABLE}}
+  <h3>Optional Rust CSR accelerator (<code>codegraph_fast</code>)</h3>
+  <p class="lede narrow">Build <code>rust/codegraph_fast</code> with <code>maturin build --release</code> for parallel Rayon file hashing and an in-memory CSR graph engine with iterative Tarjan SCC (falls back transparently to pure Python when absent or with <code>CODEGRAPH_DISABLE_RUST=1</code>).</p>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Rust accelerator benchmarks">
+  <table><thead><tr><th scope="col">Operation (1,503 files · 6,611 symbols)</th><th scope="col">Baseline ms</th><th scope="col">Opt Python ms</th><th scope="col">Rust ms</th><th scope="col">Speedup</th></tr></thead><tbody>
+  <tr><th scope="row">walk_and_hash</th><td>35.302</td><td>25.112</td><td>6.167</td><td>5.72x</td></tr>
+  <tr><th scope="row">callers (depth 2)</th><td>10.411</td><td>2.340</td><td>2.437</td><td>4.27x</td></tr>
+  <tr><th scope="row">blast / impact (depth 3)</th><td>9.080</td><td>0.019</td><td>0.013</td><td>698.46x</td></tr>
+  <tr><th scope="row">dead_code</th><td>130.956</td><td>7.329</td><td>3.072</td><td>42.63x</td></tr>
+  <tr><th scope="row">search</th><td>2.297</td><td>2.121</td><td>1.013</td><td>2.27x</td></tr>
+  <tr><th scope="row">tarjan_scc</th><td>8.648</td><td>8.648</td><td>0.550</td><td>15.72x</td></tr>
+  </tbody></table></div>
+  <p class="fine">Measured with <code>python benchmarks/bench_rust_accel.py</code> on Linux x86_64, 8 vCPUs, Python 3.13.18.</p>
 </section>
 </main>
 

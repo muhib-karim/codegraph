@@ -12,3 +12,11 @@ coverage.xml
 htmlcov/
 build/
 dist/
+
+# Rust native accelerator build artifacts
+rust/*/target/
+target/
+*.so
+*.pyd
+*.dylib
+*.whl

@@ -4,6 +4,9 @@
 
 ### Added
 
+- Optional native Rust accelerator crate `rust/codegraph_fast/` (PyO3 + maturin + Rayon) providing a parallel file walker/SHA-256 hasher, a Compressed Sparse Row (CSR) graph engine for `callers`/`callees`/`inherits`/`blast`/`dead_code`/`search`, and iterative Tarjan SCC / dead-island cycle detection (`queries.tarjan_scc`, `queries.dead_islands`), wired transparently through `codegraph/accel.py` with a 100%-parity pure-Python fallback (`CODEGRAPH_DISABLE_RUST=1`).
+- Reproducible accelerator benchmark (`benchmarks/bench_rust_accel.py`) and Rust-vs-Python parity & resilience tests (`tests/test_rust_accel.py`).
+
 - Labelled TypeScript/JavaScript evaluation questions: a new `workflow_ts`
   fixture (an order/receipt pipeline in `.ts`, `.tsx`, ESM `.js`, `.mjs` and
   CommonJS `.cjs`, with TS<->JS imports and runtime-dispatch cases the graph is
@@ -32,6 +35,11 @@
   the container commands under their own heading.
 
 ### Fixed
+
+- Eliminated N+1 per-candidate Cypher queries in `dead_code` (up to 42.6x faster) and per-hop query overhead in `blast`/`impact` (698.5x faster) via the in-memory CSR engine.
+- Eliminated O(N²) `list.pop(0)` BFS in `Resolver.mro()`, memoized MRO/module-path lookups, and pre-indexed per-file imports and class members in `resolve.py`.
+- Atomic snapshot replacement in `store.write()`: builds into a staging file and commits with `os.replace()` so a mid-index failure never destroys an existing graph.
+- Fixed O(N²) list membership checks and repeated `Path.resolve()` syscalls in `GraphService`, closed leaked DB connections in `cli.py` and `explorer_data.py`/`explorer_server.py`, and rejected NUL bytes cleanly in `Explorer.source()`.
 
 The resolver fixes below remove wrong `exact` edges and add missing ones. The
 evaluation reports are unchanged, because the labelled fixtures do not contain

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as _dt
-import hashlib
 import os
 import subprocess
 import time
@@ -11,7 +10,7 @@ from collections import Counter
 from typing import Any
 
 from . import extract_java, extract_python, extract_ts, store
-from .discover import PARSED_LANGS, discover
+from .discover import PARSED_LANGS, discover_and_hash
 from .model import FileInfo
 from .resolve import Graph, Resolver
 
@@ -26,21 +25,18 @@ EXTRACTORS = {
 def build(root: str) -> tuple[Graph, list[str]]:
     files: dict[str, FileInfo] = {}
     errors: list[str] = []
-    for rel, lang in discover(root):
-        full = os.path.join(root, rel)
-        with open(full, "rb") as f:
-            src = f.read()
+    for rel, lang, loc, digest, src in discover_and_hash(root, include_parsed_bytes=True):
         if lang in PARSED_LANGS:
             try:
+                if src is None:
+                    with open(os.path.join(root, rel), "rb") as fh:
+                        src = fh.read()
                 files[rel] = EXTRACTORS[lang](rel, src)
-                files[rel].content_hash = hashlib.sha256(src).hexdigest()
+                files[rel].content_hash = digest
                 continue
             except Exception as e:  # keep indexing; record the failure
                 errors.append(f"{rel}: {type(e).__name__}: {e}")
-        loc = src.count(b"\n") + (0 if src.endswith(b"\n") or not src else 1)
-        files[rel] = FileInfo(
-            path=rel, lang=lang, loc=loc, parsed=False, content_hash=hashlib.sha256(src).hexdigest()
-        )
+        files[rel] = FileInfo(path=rel, lang=lang, loc=loc, parsed=False, content_hash=digest)
     graph = Resolver(files).run()
     return graph, errors
 

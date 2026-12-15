@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+from . import accel
+
 SKIP_DIRS = {
     ".git",
     ".hg",
@@ -25,50 +27,45 @@ SKIP_DIRS = {
     "out",
 }
 
-LANG_BY_EXT = {
-    ".py": "python",
-    ".java": "java",
-    ".kt": "kotlin",
-    ".kts": "kotlin",
-    ".sh": "shell",
-    ".smali": "smali",
-    ".js": "javascript",
-    ".jsx": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
-    ".ts": "typescript",
-    ".tsx": "typescript",
-    ".mts": "typescript",
-    ".cts": "typescript",
-    ".go": "go",
-    ".rs": "rust",
-    ".c": "c",
-    ".h": "c",
-    ".cpp": "cpp",
-    ".md": "markdown",
-    ".json": "json",
-    ".yml": "yaml",
-    ".yaml": "yaml",
-    ".xml": "xml",
-    ".toml": "toml",
-    ".tsv": "tsv",
-    ".txt": "text",
-}
-PARSED_LANGS = {"python", "java", "javascript", "typescript"}
+LANG_BY_EXT = accel.LANG_BY_EXT
+PARSED_LANGS = set(accel.PARSED_LANGS)
 
 
 def discover(root: str) -> list[tuple[str, str]]:
     """Yield (relpath, lang) for every file under root, sorted."""
+    if not os.path.isdir(root):
+        return []
     out: list[tuple[str, str]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(
-            d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".egg-info")
-        )
-        for fn in filenames:
-            full = os.path.join(dirpath, fn)
-            if os.path.islink(full):
+    stack: list[tuple[str, str]] = [(root, "")]
+    while stack:
+        dirpath, rel_prefix = stack.pop()
+        try:
+            with os.scandir(dirpath) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            try:
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if name in SKIP_DIRS or name.endswith(".egg-info"):
+                        continue
+                    sub_rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                    stack.append((entry.path, sub_rel))
+                elif entry.is_file(follow_symlinks=False):
+                    rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                    ext = os.path.splitext(name)[1].lower()
+                    out.append((rel, LANG_BY_EXT.get(ext, "other")))
+            except OSError:
                 continue
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            ext = os.path.splitext(fn)[1].lower()
-            out.append((rel, LANG_BY_EXT.get(ext, "other")))
-    return sorted(out)
+    out.sort()
+    return out
+
+
+def discover_and_hash(
+    root: str, include_parsed_bytes: bool = False
+) -> list[tuple[str, str, int, str, bytes | None]]:
+    """Walk `root` and compute LOC + SHA-256 (parallel Rayon in Rust when available)."""
+    return accel.walk_and_hash(root, SKIP_DIRS, include_parsed_bytes=include_parsed_bytes)

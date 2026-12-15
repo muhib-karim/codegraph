@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import posixpath
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .model import CallSite, FileInfo, Ref, Symbol
+from .model import CallSite, FileInfo, Import, Ref, Symbol
 
 # (kind, value, reason): kind is sym | module | local | external | None; value is a
 # list of Symbols for sym, a file path for module, else None.
@@ -19,6 +19,22 @@ CLASSLIKE = {"class", "interface", "enum", "record"}
 JS = {"javascript", "typescript"}
 # Candidate files for a relative JS/TS module specifier, in Node/TypeScript lookup order.
 JS_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+_JS_OUT_TO_TS = {".js": ".ts", ".jsx": ".tsx", ".mjs": ".mts", ".cjs": ".cts"}
+_JAVA_PRIMITIVES = frozenset(
+    ("int", "long", "short", "byte", "char", "boolean", "float", "double", "void", "var")
+)
+_JAVA_TEST_ANNOTATIONS = frozenset(
+    (
+        "Test",
+        "Before",
+        "After",
+        "BeforeEach",
+        "AfterEach",
+        "BeforeClass",
+        "AfterClass",
+        "ParameterizedTest",
+    )
+)
 
 
 def family(lang: str) -> str:
@@ -69,6 +85,20 @@ class Resolver:
         self.sym: dict[str, Symbol] = {}
         self.children: defaultdict[str, list[Symbol]] = defaultdict(list)  # parent id -> kids
         self.by_name: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(list)
+        self.by_name_fn_method: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(list)
+        self.callables_by_parent_name: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(
+            list
+        )
+        self.classlike_by_parent_name: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(
+            list
+        )
+        self.local_defs_by_parent_name: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(
+            list
+        )
+        self.top_by_file_name: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(list)
+        self.field_by_parent_name: dict[tuple[str, str], Symbol] = {}
+        self.ctors_by_class: defaultdict[str, list[Symbol]] = defaultdict(list)
+
         self.java_fqn: dict[str, str] = {}  # fqn -> class id
         # pkg -> {simple top-level name: class id}
         self.java_pkg: defaultdict[str, dict[str, str]] = defaultdict(dict)
@@ -76,13 +106,52 @@ class Resolver:
         self.bases: defaultdict[str, list[str]] = defaultdict(list)
         self.externals: dict[str, Symbol] = {}
         self.export_cache: dict[tuple[str, str], tuple[str, Any] | None] = {}
+
+        # Per-file indexed import tables (eliminates O(calls * imports) scans)
+        self._py_imp_by_name: dict[str, defaultdict[str, list[Import]]] = {}
+        self._py_star_imps: dict[str, list[Import]] = {}
+        self._js_imp_by_name: dict[str, defaultdict[str, list[Import]]] = {}
+        self._js_reexport_by_name: dict[str, defaultdict[str, list[Import]]] = {}
+        self._js_reexport_star: dict[str, list[Import]] = {}
+        self._js_export_vals: dict[str, set[str]] = {}
+        self._java_imp_by_simple: dict[str, defaultdict[str, list[Import]]] = {}
+        self._java_star_imps: dict[str, list[Import]] = {}
+        self._java_static_by_name: dict[str, defaultdict[str, list[Import]]] = {}
+        self._java_static_star_imps: dict[str, list[Import]] = {}
+
+        # Memoization caches
+        self._py_mod_cache: dict[tuple[str, str], str | None] = {}
+        self._js_mod_cache: dict[tuple[str, str], str | None] = {}
+        self._bases_resolved: bool = False
+        self._mro_cache: dict[str, list[str]] = {}
+        self._ext_anc_cache: dict[str, bool] = {}
+
         for fi in files.values():
+            mod_id = f"{fi.path}::<module>"
             for s in fi.symbols:
                 self.sym[s.id] = s
-                if s.parent_id:
-                    self.children[s.parent_id].append(s)
+                pid = s.parent_id
+                if pid:
+                    self.children[pid].append(s)
+                    if s.kind in CALLABLE:
+                        self.callables_by_parent_name[(pid, s.name)].append(s)
+                    if s.kind in CLASSLIKE:
+                        self.classlike_by_parent_name[(pid, s.name)].append(s)
+                    if s.kind == "function" or s.kind in CLASSLIKE:
+                        self.local_defs_by_parent_name[(pid, s.name)].append(s)
+                    if s.kind == "field" and (pid, s.name) not in self.field_by_parent_name:
+                        self.field_by_parent_name[(pid, s.name)] = s
+                    if s.kind == "constructor":
+                        self.ctors_by_class[pid].append(s)
+                    if pid == mod_id and (
+                        s.kind in CLASSLIKE or s.kind in ("function", "variable")
+                    ):
+                        self.top_by_file_name[(fi.path, s.name)].append(s)
                 if s.kind in CALLABLE:
-                    self.by_name[(family(s.lang), s.name)].append(s)
+                    fam = family(s.lang)
+                    self.by_name[(fam, s.name)].append(s)
+                    if s.kind in ("method", "function"):
+                        self.by_name_fn_method[(fam, s.name)].append(s)
             if fi.lang == "java":
                 for s in fi.symbols:
                     if s.kind in CLASSLIKE and "$anon" not in s.qualname:
@@ -90,6 +159,52 @@ class Resolver:
                         self.java_fqn[fqn] = s.id
                         if "." not in s.qualname:
                             self.java_pkg[fi.package][s.name] = s.id
+                j_imp: defaultdict[str, list[Import]] = defaultdict(list)
+                j_star: list[Import] = []
+                j_stat: defaultdict[str, list[Import]] = defaultdict(list)
+                j_stat_star: list[Import] = []
+                for imp in fi.imports:
+                    if imp.kind == "java":
+                        j_imp[imp.module.rsplit(".", 1)[-1]].append(imp)
+                    elif imp.kind == "java_star":
+                        j_star.append(imp)
+                    elif imp.kind == "java_static":
+                        j_stat[imp.module.rsplit(".", 1)[-1]].append(imp)
+                    elif imp.kind == "java_static_star":
+                        j_stat_star.append(imp)
+                self._java_imp_by_simple[fi.path] = j_imp
+                self._java_star_imps[fi.path] = j_star
+                self._java_static_by_name[fi.path] = j_stat
+                self._java_static_star_imps[fi.path] = j_stat_star
+            elif fi.lang in JS:
+                js_imp: defaultdict[str, list[Import]] = defaultdict(list)
+                js_reexp: defaultdict[str, list[Import]] = defaultdict(list)
+                js_rstar: list[Import] = []
+                for imp in fi.imports:
+                    if imp.kind in ("from", "module"):
+                        js_imp[imp.alias or imp.name].append(imp)
+                    elif imp.kind == "reexport":
+                        js_reexp[imp.alias or imp.name].append(imp)
+                    elif imp.kind == "reexport_ns":
+                        js_reexp[imp.alias].append(imp)
+                    elif imp.kind == "reexport_star":
+                        js_rstar.append(imp)
+                self._js_imp_by_name[fi.path] = js_imp
+                self._js_reexport_by_name[fi.path] = js_reexp
+                self._js_reexport_star[fi.path] = js_rstar
+                self._js_export_vals[fi.path] = set(fi.exports.values())
+            elif fi.lang == "python":
+                p_imp: defaultdict[str, list[Import]] = defaultdict(list)
+                p_star: list[Import] = []
+                for imp in fi.imports:
+                    if imp.kind == "from":
+                        p_imp[imp.alias or imp.name].append(imp)
+                    elif imp.kind == "module":
+                        p_imp[imp.alias or imp.module.split(".", 1)[0]].append(imp)
+                    elif imp.kind == "star":
+                        p_star.append(imp)
+                self._py_imp_by_name[fi.path] = p_imp
+                self._py_star_imps[fi.path] = p_star
         self.g = Graph(files=files, symbols=self.sym)
 
     # ---------- generic helpers ----------
@@ -119,21 +234,42 @@ class Resolver:
         return None
 
     def mro(self, cls_id: str) -> list[str]:
-        out, seen, stack = [], set(), [cls_id]
-        while stack:
-            c = stack.pop(0)
-            if c in seen or c not in self.sym or self.sym[c].kind == "external":
+        if self._bases_resolved:
+            cached = self._mro_cache.get(cls_id)
+            if cached is not None:
+                return cached
+        out: list[str] = []
+        seen: set[str] = set()
+        queue: deque[str] = deque((cls_id,))
+        while queue:
+            c = queue.popleft()
+            if c in seen:
+                continue
+            sym = self.sym.get(c)
+            if sym is None or sym.kind == "external":
                 continue
             seen.add(c)
             out.append(c)
-            stack.extend(self.bases.get(c, []))
+            bases = self.bases.get(c)
+            if bases:
+                queue.extend(bases)
+        if self._bases_resolved:
+            self._mro_cache[cls_id] = out
         return out
 
     def has_external_ancestor(self, cls_id: str) -> bool:
+        if self._bases_resolved:
+            cached = self._ext_anc_cache.get(cls_id)
+            if cached is not None:
+                return cached
+        res = False
         for c in self.mro(cls_id):
-            if any(self.sym[b].kind == "external" for b in self.bases.get(c, []) if b in self.sym):
-                return True
-        return False
+            if any(self.sym[b].kind == "external" for b in self.bases.get(c, ()) if b in self.sym):
+                res = True
+                break
+        if self._bases_resolved:
+            self._ext_anc_cache[cls_id] = res
+        return res
 
     def find_member(
         self,
@@ -149,7 +285,7 @@ class Resolver:
         if not include_self:
             chain = chain[1:]
         for c in chain:
-            cands = [m for m in self.children[c] if m.name == name and m.kind in CALLABLE]
+            cands = self.callables_by_parent_name.get((c, name))
             if cands:
                 if argc is None:
                     return cands, True
@@ -163,7 +299,7 @@ class Resolver:
         if cls.lang == "python":
             cands, ok = self.find_member(cls_id, "__init__", argc, splat)
             return ([cls_id] + [c.id for c in cands]), (ok or not cands)
-        ctors = [m for m in self.children[cls_id] if m.kind == "constructor"]
+        ctors = self.ctors_by_class.get(cls_id)
         if not ctors:
             return [cls_id], True
         fits = [m for m in ctors if arity_ok(m, argc, splat)]
@@ -172,7 +308,10 @@ class Resolver:
     # ---------- python scope resolution ----------
     def py_module_file(self, fi: FileInfo, module: str) -> str | None:
         """Resolve a python module path to a repo file, or None (external)."""
-        cands = []
+        key = (fi.path, module)
+        if key in self._py_mod_cache:
+            return self._py_mod_cache[key]
+        cands: list[str] = []
         if module.startswith("."):
             dots = len(module) - len(module.lstrip("."))
             rest = module.lstrip(".")
@@ -181,41 +320,38 @@ class Resolver:
                 base = posixpath.dirname(base)
             rel = rest.replace(".", "/")
             p = posixpath.join(base, rel) if rel else base
-            cands += [p + ".py", posixpath.join(p, "__init__.py")]
+            cands.append(p + ".py")
+            cands.append(posixpath.join(p, "__init__.py"))
         else:
             rel = module.replace(".", "/")
             here = posixpath.dirname(fi.path)
-            cands += [
-                posixpath.join(here, rel + ".py"),
-                posixpath.join(here, rel, "__init__.py"),
-                rel + ".py",
-                posixpath.join(rel, "__init__.py"),
-            ]
+            cands.extend(
+                (
+                    posixpath.join(here, rel + ".py"),
+                    posixpath.join(here, rel, "__init__.py"),
+                    rel + ".py",
+                    posixpath.join(rel, "__init__.py"),
+                )
+            )
+        found: str | None = None
         for c in cands:
             c = posixpath.normpath(c)
-            if c in self.files and self.files[c].lang == "python":
-                return c
-        return None
+            target_fi = self.files.get(c)
+            if target_fi is not None and target_fi.lang == "python":
+                found = c
+                break
+        self._py_mod_cache[key] = found
+        return found
 
     def py_top(self, path: str, name: str) -> list[Symbol]:
-        mod = f"{path}::<module>"
-        return [
-            s
-            for s in self.children.get(mod, [])
-            if s.name == name and (s.kind in CLASSLIKE or s.kind in ("function", "variable"))
-        ]
+        return self.top_by_file_name.get((path, name), [])
 
     def py_bind(self, fi: FileInfo, scope_id: str | None, name: str) -> Binding:
         """Bind a bare python name. Returns ('sym', [Symbol], reason) | ('module', path, reason) | ('external', None, reason) | (None, None, '')."""
-        # enclosing function scopes (nested defs), innermost first; class bodies are not visible
         s = self.sym.get(scope_id or "")
         while s is not None and s.kind != "module":
             if s.kind in ("function", "method"):
-                loc = [
-                    c
-                    for c in self.children[s.id]
-                    if c.name == name and (c.kind == "function" or c.kind in CLASSLIKE)
-                ]
+                loc = self.local_defs_by_parent_name.get((s.id, name))
                 if loc:
                     return "sym", loc, "local-scope"
                 if name in fi.locals.get(s.id, ()) and name not in fi.globals_decl.get(s.id, ()):
@@ -224,11 +360,23 @@ class Resolver:
         top = self.py_top(fi.path, name)
         if top:
             return "sym", top, "same-file"
-        for imp in fi.imports:
-            if imp.kind == "from" and (imp.alias or imp.name) == name:
-                path = self.py_module_file(fi, imp.module)
-                if path is None:
-                    # `from pkg import mod` where pkg/mod.py is a repo file
+        imp_map = self._py_imp_by_name.get(fi.path)
+        if imp_map:
+            for imp in imp_map.get(name, ()):
+                if imp.kind == "from":
+                    path = self.py_module_file(fi, imp.module)
+                    if path is None:
+                        sub = self.py_module_file(
+                            fi,
+                            (imp.module + "." if not imp.module.endswith(".") else imp.module)
+                            + imp.name,
+                        )
+                        if sub:
+                            return "module", sub, "import"
+                        return "external", None, "external-import"
+                    hit = self.py_top(path, imp.name)
+                    if hit:
+                        return "sym", hit, "import"
                     sub = self.py_module_file(
                         fi,
                         (imp.module + "." if not imp.module.endswith(".") else imp.module)
@@ -236,34 +384,21 @@ class Resolver:
                     )
                     if sub:
                         return "module", sub, "import"
-                    return "external", None, "external-import"
-                hit = self.py_top(path, imp.name)
-                if hit:
-                    return "sym", hit, "import"
-                sub = self.py_module_file(
-                    fi,
-                    (imp.module + "." if not imp.module.endswith(".") else imp.module) + imp.name,
-                )
-                if sub:
-                    return "module", sub, "import"
-                return "external", None, "unresolved-import"
-            if imp.kind == "module":
-                bound = imp.alias or imp.module.split(".")[0]
-                if bound == name:
-                    target = imp.module if imp.alias else imp.module.split(".")[0]
+                    return "external", None, "unresolved-import"
+                if imp.kind == "module":
+                    target = imp.module if imp.alias else imp.module.split(".", 1)[0]
                     path = self.py_module_file(fi, target)
                     return (
                         ("module", path, "import")
                         if path
                         else ("external", None, "external-import")
                     )
-        for imp in fi.imports:
-            if imp.kind == "star":
-                path = self.py_module_file(fi, imp.module)
-                if path:
-                    hit = self.py_top(path, name)
-                    if hit:
-                        return "sym", hit, "star-import"
+        for imp in self._py_star_imps.get(fi.path, ()):
+            path = self.py_module_file(fi, imp.module)
+            if path:
+                hit = self.py_top(path, name)
+                if hit:
+                    return "sym", hit, "star-import"
         return None, None, ""
 
     # ---------- JS/TS scope resolution ----------
@@ -271,18 +406,25 @@ class Resolver:
         """Resolve a relative import specifier to a repo JS/TS file, or None (package/external)."""
         if not spec.startswith("."):
             return None
+        key = (fi.path, spec)
+        if key in self._js_mod_cache:
+            return self._js_mod_cache[key]
         base = posixpath.normpath(posixpath.join(posixpath.dirname(fi.path), spec))
         stem, ext = posixpath.splitext(base)
         cands = [base] if ext in JS_EXTS else []
-        if ext in (".js", ".jsx", ".mjs", ".cjs"):  # TS sources imported by their output name
-            ts = {".js": ".ts", ".jsx": ".tsx", ".mjs": ".mts", ".cjs": ".cts"}[ext]
-            cands.append(stem + ts)
-        cands += [base + e for e in JS_EXTS]
-        cands += [posixpath.join(base, "index" + e) for e in JS_EXTS]
+        ts_ext = _JS_OUT_TO_TS.get(ext)
+        if ts_ext is not None:  # TS sources imported by their output name
+            cands.append(stem + ts_ext)
+        cands.extend(base + e for e in JS_EXTS)
+        cands.extend(posixpath.join(base, "index" + e) for e in JS_EXTS)
+        found: str | None = None
         for c in cands:
-            if c in self.files and self.files[c].lang in JS:
-                return c
-        return None
+            target_fi = self.files.get(c)
+            if target_fi is not None and target_fi.lang in JS:
+                found = c
+                break
+        self._js_mod_cache[key] = found
+        return found
 
     def js_export(
         self, path: str, name: str, seen: set[tuple[str, str]] | None = None
@@ -314,27 +456,28 @@ class Resolver:
             kind, val, _ = self.js_bind(fi, f"{path}::<module>", fi.exports[name], seen)
             return (kind, val) if kind in ("sym", "module") else None
         # `export { foo as bar }` exports bar only; foo itself stays private to the file.
-        renamed = name in fi.exports.values()
+        renamed = name in self._js_export_vals.get(path, ())
         if name != "default" and not renamed:
             top = [s for s in self.py_top(path, name) if s.visibility == "public"]
             if top:
                 return "sym", top
-        for imp in fi.imports:
-            target = self.js_module_file(fi, imp.module)
-            if target is None:
-                continue
-            if imp.kind == "reexport" and (imp.alias or imp.name) == name:
-                return self.js_export(target, imp.name, seen)
-            if imp.kind == "reexport_ns" and imp.alias == name:
-                return "module", target
+        reexp_map = self._js_reexport_by_name.get(path)
+        if reexp_map:
+            for imp in reexp_map.get(name, ()):
+                target = self.js_module_file(fi, imp.module)
+                if target is None:
+                    continue
+                if imp.kind == "reexport":
+                    return self.js_export(target, imp.name, seen)
+                if imp.kind == "reexport_ns":
+                    return "module", target
         if name == "default":
             return "module", path  # CommonJS module object without a single default export
-        for imp in fi.imports:
-            if imp.kind == "reexport_star":
-                target = self.js_module_file(fi, imp.module)
-                hit = self.js_export(target, name, seen) if target else None
-                if hit:
-                    return hit
+        for imp in self._js_reexport_star.get(path, ()):
+            target = self.js_module_file(fi, imp.module)
+            hit = self.js_export(target, name, seen) if target else None
+            if hit:
+                return hit
         return None
 
     def js_bind(
@@ -348,11 +491,7 @@ class Resolver:
         s = self.sym.get(scope_id or "")
         while s is not None and s.kind != "module":
             if s.kind in ("function", "method", "constructor"):
-                loc = [
-                    c
-                    for c in self.children[s.id]
-                    if c.name == name and (c.kind == "function" or c.kind in CLASSLIKE)
-                ]
+                loc = self.local_defs_by_parent_name.get((s.id, name))
                 if loc:
                     return "sym", loc, "local-scope"
                 if name in fi.locals.get(s.id, ()):
@@ -361,18 +500,18 @@ class Resolver:
         top = self.py_top(fi.path, name)
         if top:
             return "sym", top, "same-file"
-        for imp in fi.imports:
-            if imp.kind not in ("from", "module") or (imp.alias or imp.name) != name:
-                continue
-            path = self.js_module_file(fi, imp.module)
-            if path is None:
-                return "external", None, "external-import"
-            if imp.kind == "module":
-                return "module", path, "import"
-            hit = self.js_export(path, imp.name, seen)
-            if hit:
-                return hit[0], hit[1], "import"
-            return "external", None, "unresolved-import"
+        imp_map = self._js_imp_by_name.get(fi.path)
+        if imp_map:
+            for imp in imp_map.get(name, ()):
+                path = self.js_module_file(fi, imp.module)
+                if path is None:
+                    return "external", None, "external-import"
+                if imp.kind == "module":
+                    return "module", path, "import"
+                hit = self.js_export(path, imp.name, seen)
+                if hit:
+                    return hit[0], hit[1], "import"
+                return "external", None, "unresolved-import"
         return None, None, ""
 
     def bind(self, fi: FileInfo, scope_id: str | None, name: str) -> Binding:
@@ -420,52 +559,44 @@ class Resolver:
         if not tname:
             return None
         tname = tname.replace("[]", "")
-        if tname in (
-            "int",
-            "long",
-            "short",
-            "byte",
-            "char",
-            "boolean",
-            "float",
-            "double",
-            "void",
-            "var",
-        ):
+        if tname in _JAVA_PRIMITIVES:
             return "external:" + tname
         first, _, rest = tname.partition(".")
         # nested / enclosing classes visible from context
         c = self.enclosing_class(ctx_id) if ctx_id else None
         while c is not None:
-            for ch in self.children[c.id]:
-                if ch.kind in CLASSLIKE and ch.name == first:
-                    return self._java_descend(ch.id, rest)
+            nested = self.classlike_by_parent_name.get((c.id, first))
+            if nested:
+                return self._java_descend(nested[0].id, rest)
             if c.name == first:
                 return self._java_descend(c.id, rest)
             # nested classes inherited from repo supertypes
             for anc in self.mro(c.id)[1:]:
-                for ch in self.children[anc]:
-                    if ch.kind in CLASSLIKE and ch.name == first:
-                        return self._java_descend(ch.id, rest)
+                anc_nested = self.classlike_by_parent_name.get((anc, first))
+                if anc_nested:
+                    return self._java_descend(anc_nested[0].id, rest)
             c = self.enclosing_class(c.parent_id) if c.parent_id else None
-        for s in self.children.get(f"{fi.path}::<module>", []):
-            if s.kind in CLASSLIKE and s.name == first:
-                return self._java_descend(s.id, rest)
-        for imp in fi.imports:
-            if imp.kind == "java" and imp.module.split(".")[-1] == first:
+        mod_nested = self.classlike_by_parent_name.get((f"{fi.path}::<module>", first))
+        if mod_nested:
+            return self._java_descend(mod_nested[0].id, rest)
+        j_imp = self._java_imp_by_simple.get(fi.path)
+        if j_imp:
+            imps = j_imp.get(first)
+            if imps:
+                imp = imps[0]
                 cid = self.java_fqn.get(imp.module)
                 return (
                     self._java_descend(cid, rest)
                     if cid
                     else "external:" + imp.module + ("." + rest if rest else "")
                 )
-        if first in self.java_pkg.get(fi.package, {}):
-            return self._java_descend(self.java_pkg[fi.package][first], rest)
-        for imp in fi.imports:
-            if imp.kind == "java_star":
-                cid = self.java_fqn.get(f"{imp.module}.{first}")
-                if cid:
-                    return self._java_descend(cid, rest)
+        pkg_map = self.java_pkg.get(fi.package)
+        if pkg_map and first in pkg_map:
+            return self._java_descend(pkg_map[first], rest)
+        for imp in self._java_star_imps.get(fi.path, ()):
+            cid = self.java_fqn.get(f"{imp.module}.{first}")
+            if cid:
+                return self._java_descend(cid, rest)
         if tname in self.java_fqn:
             return self.java_fqn[tname]
         if first[:1].isupper() or "." in tname:
@@ -476,12 +607,10 @@ class Resolver:
         if cid is None or not rest:
             return cid
         for part in rest.split("."):
-            nxt = next(
-                (c for c in self.children[cid] if c.kind in CLASSLIKE and c.name == part), None
-            )
-            if nxt is None:
+            nxt = self.classlike_by_parent_name.get((cid, part))
+            if not nxt:
                 return None
-            cid = nxt.id
+            cid = nxt[0].id
         return cid
 
     def java_var_type(
@@ -490,13 +619,16 @@ class Resolver:
         """Declared type of a local/param/field visible from scope."""
         s = self.sym.get(scope_id or "")
         while s is not None:
-            if var in fi.var_types.get(s.id, {}):
-                return fi.var_types[s.id][var], s.id
+            vmap = fi.var_types.get(s.id)
+            if vmap is not None and var in vmap:
+                return vmap[var], s.id
             if s.kind in CLASSLIKE:
                 for anc in self.mro(s.id)[1:]:
                     afi = self.files.get(self.sym[anc].file)
-                    if afi and var in afi.var_types.get(anc, {}):
-                        return afi.var_types[anc][var], anc
+                    if afi:
+                        amap = afi.var_types.get(anc)
+                        if amap is not None and var in amap:
+                            return amap[var], anc
             s = self.sym.get(s.parent_id) if s.parent_id else None
         return None, None
 
@@ -510,6 +642,7 @@ class Resolver:
     # ---------- pass 2 ----------
     def run(self) -> Graph:
         self.resolve_bases()
+        self._bases_resolved = True
         self.resolve_imports()
         for fi in self.files.values():
             if not fi.parsed:
@@ -522,7 +655,8 @@ class Resolver:
         self.g.symbols = self.sym
         # dedupe edges on (src,dst,line,col)
         for attr in ("calls", "refs"):
-            seen, out = set(), []
+            seen: set[tuple[str, str, int, int]] = set()
+            out: list[Edge] = []
             for e in getattr(self.g, attr):
                 k = (e.src, e.dst, e.line, e.col)
                 if k not in seen:
@@ -645,11 +779,7 @@ class Resolver:
         return True
 
     def _by_name(self, kind: str, fi: FileInfo, c: CallSite | Ref) -> None:
-        cands = [
-            s
-            for s in self.by_name.get((family(fi.lang), c.name), [])
-            if s.kind in ("method", "function")
-        ]
+        cands = self.by_name_fn_method.get((family(fi.lang), c.name), [])
         if isinstance(c, CallSite):
             cands = [s for s in cands if arity_ok(s, c.argc, c.splat)]
         src = _source(c)
@@ -663,7 +793,7 @@ class Resolver:
     def resolve_call(self, fi: FileInfo, c: CallSite) -> None:
         py = fi.lang == "python" or fi.lang in JS  # lexical binding, Python-style
         st = self.g.stats
-        if c.recv_kind in ("new",):
+        if c.recv_kind == "new":
             cid = self.java_type(fi, c.caller, c.recv)
             if cid and not cid.startswith("external:"):
                 targets, ok = self.ctor_targets(cid, c.argc)
@@ -687,7 +817,7 @@ class Resolver:
             tgt = (
                 [cls.id]
                 if c.recv_kind == "ctor_this"
-                else [b for b in self.bases.get(cls.id, []) if self.sym[b].kind != "external"]
+                else [b for b in self.bases.get(cls.id, ()) if self.sym[b].kind != "external"]
             )
             for t in tgt:
                 targets, ok = self.ctor_targets(t, c.argc)
@@ -729,10 +859,8 @@ class Resolver:
                         "exact" if ok else "heuristic",
                         reason if ok else "arity-mismatch",
                     )
-                elif kind in ("external", "module"):
-                    st["call_external"] += 1
                 else:
-                    st["call_external"] += 1  # builtins / undefined names
+                    st["call_external"] += 1
                 return
             # java unqualified: enclosing classes (with inheritance), then static imports
             cls = self.enclosing_class(c.caller)
@@ -740,15 +868,16 @@ class Resolver:
                 if self._methods("call", fi, c, cls.id, "same-class"):
                     return
                 cls = self.enclosing_class(cls.parent_id) if cls.parent_id else None
-            for imp in fi.imports:
-                if imp.kind == "java_static" and imp.module.split(".")[-1] == c.name:
+            stat_map = self._java_static_by_name.get(fi.path)
+            if stat_map:
+                for imp in stat_map.get(c.name, ()):
                     cid = self.java_fqn.get(imp.module.rsplit(".", 1)[0])
                     if cid and self._methods("call", fi, c, cid, "static-import"):
                         return
-                if imp.kind == "java_static_star":
-                    cid = self.java_fqn.get(imp.module)
-                    if cid and self._methods("call", fi, c, cid, "static-import"):
-                        return
+            for imp in self._java_static_star_imps.get(fi.path, ()):
+                cid = self.java_fqn.get(imp.module)
+                if cid and self._methods("call", fi, c, cid, "static-import"):
+                    return
             st["call_external"] += 1  # inherited from an external supertype, or undefined
             return
         if c.recv_kind == "self":
@@ -763,7 +892,7 @@ class Resolver:
         if c.recv_kind == "super":
             cls = self.enclosing_class(c.caller)
             if cls:
-                for b in self.bases.get(cls.id, []):
+                for b in self.bases.get(cls.id, ()):
                     if self.sym[b].kind != "external" and self._methods("call", fi, c, b, "super"):
                         return
             st["call_external"] += 1
@@ -777,8 +906,6 @@ class Resolver:
                         afi = self.files[self.sym[anc].file]
                         tname = afi.var_types.get(anc, {}).get(c.recv)
                         if tname:
-                            # bind the type name where the field is assigned: an inherited
-                            # field follows the ancestor's imports, not the subclass's
                             tid = self.py_class_from_text(afi, self.sym[anc].parent_id, tname)
                             break
                 else:
@@ -827,9 +954,6 @@ class Resolver:
                 if kind == "external":
                     st["call_external"] += 1
                     return
-                if kind == "local" and not self.py_var_class(fi, c.caller, c.recv):
-                    self._by_name("call", fi, c)
-                    return
                 if kind == "sym" and val[0].kind in CLASSLIKE:
                     if self._methods("call", fi, c, val[0].id, "class-attr"):
                         return
@@ -849,8 +973,10 @@ class Resolver:
                     return
                 if self._methods("call", fi, c, tid, "typed-var"):
                     return
-                st["call_external"] += 1 if self.has_external_ancestor(tid) else 0
-                st["call_unresolved"] += 0 if self.has_external_ancestor(tid) else 1
+                if self.has_external_ancestor(tid):
+                    st["call_external"] += 1
+                else:
+                    st["call_unresolved"] += 1
                 return
             tid = self.java_type(fi, c.caller, c.recv)
             if tid and not tid.startswith("external:"):
@@ -884,7 +1010,7 @@ class Resolver:
                 elif (
                     tid
                     and tid.startswith("external:")
-                    and c.recv.split(".")[0][:1].islower() is False
+                    and c.recv.split(".", 1)[0][:1].islower() is False
                 ):
                     st["call_external"] += 1
                     return
@@ -895,9 +1021,9 @@ class Resolver:
 
     def find_field(self, cls_id: str, name: str) -> Symbol | None:
         for c in self.mro(cls_id):
-            for m in self.children[c]:
-                if m.kind == "field" and m.name == name:
-                    return m
+            fld = self.field_by_parent_name.get((c, name))
+            if fld is not None:
+                return fld
         return None
 
     def _java_field_owner(self, fi: FileInfo, owner: str, recv: str) -> str | None:
@@ -908,7 +1034,7 @@ class Resolver:
         if recv == "super":
             cls = self.enclosing_class(owner)
             if cls:
-                for b in self.bases.get(cls.id, []):
+                for b in self.bases.get(cls.id, ()):
                     if self.sym[b].kind != "external":
                         return b
             return None
@@ -944,8 +1070,9 @@ class Resolver:
                     self._emit("ref", r.owner, [f], fi, r.line, r.col, "exact", "field")
                 return
             if where is None:
-                for imp in fi.imports:
-                    if imp.kind == "java_static" and imp.module.split(".")[-1] == r.name:
+                stat_map = self._java_static_by_name.get(fi.path)
+                if stat_map:
+                    for imp in stat_map.get(r.name, ()):
                         cid = self.java_fqn.get(imp.module.rsplit(".", 1)[0])
                         f = self.find_field(cid, r.name) if cid else None
                         if f:
@@ -1011,20 +1138,7 @@ class Resolver:
                     s.entry_reason = "main"
                 elif "Override" in s.annotations:
                     s.entry_reason = "override"
-                elif any(
-                    a
-                    in (
-                        "Test",
-                        "Before",
-                        "After",
-                        "BeforeEach",
-                        "AfterEach",
-                        "BeforeClass",
-                        "AfterClass",
-                        "ParameterizedTest",
-                    )
-                    for a in s.annotations
-                ):
+                elif any(a in _JAVA_TEST_ANNOTATIONS for a in s.annotations):
                     s.entry_reason = "test"
                 elif s.kind == "constructor" and s.visibility == "private" and s.arity_min == 0:
                     s.entry_reason = "init-private"

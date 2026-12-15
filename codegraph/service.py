@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import SCHEMA_VERSION, queries, store
+from . import SCHEMA_VERSION, accel, queries, store
 from .discover import discover
 
 Record = dict[str, Any]
@@ -35,6 +34,13 @@ class GraphService:
                 "MATCH (f:File) RETURN f.path, f.lang, f.parsed, f.loc ORDER BY f.path"
             ).get_all()
         }
+        # Precompute directory prefixes for O(1) scope/prefix path validation.
+        self._dir_prefixes: set[str] = set()
+        for p in self.files:
+            idx = p.find("/")
+            while idx != -1:
+                self._dir_prefixes.add(p[:idx])
+                idx = p.find("/", idx + 1)
 
     def close(self) -> None:
         self.conn.close()
@@ -64,9 +70,7 @@ class GraphService:
         normalized = value.rstrip("/")
         if not (self.root / normalized).resolve().is_relative_to(self.root):
             raise ValueError("Path escapes the indexed repository")
-        if normalized not in self.files and not (
-            prefix and any(p.startswith(normalized + "/") for p in self.files)
-        ):
+        if normalized not in self.files and not (prefix and normalized in self._dir_prefixes):
             raise ValueError("Path is not in the indexed repository")
 
     @staticmethod
@@ -144,9 +148,14 @@ class GraphService:
             resolved, results = [], queries.dead_code(self.conn, scope, kinds, confidence)
         else:
             raise ValueError("Unknown query kind")
-        # Guard stored paths as well as selectors, including post-index symlink replacement.
+        # Guard stored paths as well as selectors, including post-index symlink replacement,
+        # checking each distinct file once per query to avoid O(results) realpath syscalls.
+        checked: set[str] = set()
         for row in results:
-            self.path(row["file"])
+            fpath = row["file"]
+            if fpath not in checked:
+                self.path(fpath)
+                checked.add(fpath)
         return {
             "schema_version": SCHEMA_VERSION,
             "command": kind,
@@ -157,20 +166,25 @@ class GraphService:
 
     def status(self, limit: int = 100, offset: int = 0) -> Record:
         hashes: dict[str, str] = json.loads(self.meta.get("file_hashes", "{}"))
-        changed: list[str] = []
-        for name, digest in hashes.items():
+        changed_set: set[str] = set()
+        to_hash: list[str] = []
+        for name in hashes:
             try:
                 self.path(name)
-                if hashlib.sha256((self.root / name).read_bytes()).hexdigest() != digest:
-                    changed.append(name)
+                to_hash.append(name)
             except (OSError, ValueError):
-                changed.append(name)
+                changed_set.add(name)
+        if to_hash:
+            for name, digest in accel.hash_files(str(self.root), to_hash):
+                if digest is None or digest != hashes[name]:
+                    changed_set.add(name)
         current = {p for p, _ in discover(str(self.root))}
         added = sorted(current - self.files.keys())
-        missing = sorted(self.files.keys() - current)
-        stale = bool(changed or added or missing) if hashes else None
+        missing_set = self.files.keys() - current
+        missing = sorted(missing_set)
+        stale = bool(changed_set or added or missing_set) if hashes else None
         results = [
-            {**r, "changed": r["file"] in changed, "missing": r["file"] in missing}
+            {**r, "changed": r["file"] in changed_set, "missing": r["file"] in missing_set}
             for r in self.files.values()
         ]
         stats = json.loads(self.meta.get("stats", "{}"))
@@ -180,7 +194,7 @@ class GraphService:
             "stats": stats,
             "snapshot_stale": stale,
             "staleness_method": "sha256" if hashes else "unknown (reindex to enable hashes)",
-            "changed_files": sorted(changed),
+            "changed_files": sorted(changed_set),
             "added_files": added,
             "missing_files": missing,
             "parsed_files": sum(bool(r["parsed"]) for r in results),

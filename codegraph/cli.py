@@ -138,12 +138,16 @@ def run_query(
         print(f"error: no graph at {db}; run `codegraph index <repo>` first", file=sys.stderr)
         return 1
     try:
-        resolved, results = fn(conn)
-    except queries.NotFound as e:
-        emit(args, command, query, [], [], db, error=f"not found: {e}")
-        return 2
-    emit(args, command, query, resolved, results, db)
-    return 0
+        try:
+            resolved, results = fn(conn)
+        except queries.NotFound as e:
+            emit(args, command, query, [], [], db, error=f"not found: {e}")
+            return 2
+        emit(args, command, query, resolved, results, db)
+        return 0
+    finally:
+        conn.close()
+        _db.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -334,7 +338,11 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError:
             print(f"error: no graph at {db}", file=sys.stderr)
             return 1
-        m = queries.meta(conn)
+        try:
+            m = queries.meta(conn)
+        finally:
+            conn.close()
+            _db.close()
         if "stats" in m:
             m["stats"] = json.loads(m["stats"])
         print(json.dumps(m, indent=2))

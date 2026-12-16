@@ -19,7 +19,7 @@
 [![CI](https://github.com/muhib-karim/codegraph/actions/workflows/ci.yml/badge.svg)](https://github.com/muhib-karim/codegraph/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/muhib-karim/codegraph/actions/workflows/codeql.yml/badge.svg)](https://github.com/muhib-karim/codegraph/actions/workflows/codeql.yml)
 [![Pages](https://github.com/muhib-karim/codegraph/actions/workflows/pages.yml/badge.svg)](https://muhib-karim.github.io/codegraph/)
-[![Release](https://img.shields.io/badge/release-v1.1.0-2dd4bf)](CHANGELOG.md)
+[![Latest Release](https://img.shields.io/github/v/release/muhib-karim/codegraph?style=for-the-badge&color=F6B13E&label=Release)](https://github.com/muhib-karim/codegraph/releases/latest)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776ab)
 ![Languages](https://img.shields.io/badge/indexes-Python%20%7C%20Java%20%7C%20TypeScript%20%7C%20JavaScript-0f766e)
 ![Typed](https://img.shields.io/badge/mypy-strict-2a6db2)

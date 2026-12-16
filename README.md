@@ -26,7 +26,6 @@
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![Evaluation](https://img.shields.io/badge/eval-74%20labelled%20questions-0f766e)](#evaluation)
 [![Cite](https://img.shields.io/badge/cite-CITATION.cff-informational)](CITATION.cff)
-[![Total Downloads](https://img.shields.io/github/downloads/muhib-karim/codegraph/total?style=for-the-badge&color=22C55E&label=Total%20Downloads)](https://github.com/muhib-karim/codegraph/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/muhib-karim/codegraph?style=for-the-badge&color=FBBF24&label=Stars)](https://github.com/muhib-karim/codegraph/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/muhib-karim/codegraph?style=for-the-badge&color=38BDF8&label=Forks)](https://github.com/muhib-karim/codegraph/network/members)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E)](https://buymeacoffee.com/muhib.karim)

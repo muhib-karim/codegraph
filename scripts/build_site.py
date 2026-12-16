@@ -134,7 +134,8 @@ def bench_table(report: dict[str, Any]) -> str:
     )
     return (
         '<div class="table-wrap" tabindex="0" role="region" aria-label="Benchmark results">'
-        '<table><thead><tr><th scope="col">Repository</th><th scope="col">Files</th>'
+        '<table><caption class="sr-only">Pinned public repository indexing and query latency benchmarks</caption>'
+        '<thead><tr><th scope="col">Repository</th><th scope="col">Files</th>'
         '<th scope="col">Lines</th><th scope="col">Symbols</th><th scope="col">Edges</th>'
         '<th scope="col">Index s</th><th scope="col">Peak MB</th>'
         '<th scope="col">callers ms</th><th scope="col">callees ms</th>'

@@ -29,8 +29,10 @@ def test_site_build(tmp_path):
     for repo in bench["repos"]:
         assert f"<td>{repo['index_seconds']:.2f}</td>" in page
     # Static only: no third-party origins in scripts, styles or fetches.
-    own = r"github\.com/muhib-karim/codegraph|muhib-karim\.github\.io/codegraph/|buymeacoffee\.com/muhib\.karim|img\.shields\.io/(?:github/(?:downloads|v/release|stars|forks|license)/muhib-karim/codegraph|badge/Buy%20Me%20a%20Coffee)"
+    own = r"github\.com/muhib-karim/codegraph|muhib-karim\.github\.io/codegraph/|muhibkarim\.me/?|buymeacoffee\.com/muhib\.karim"
     assert not re.search(rf'(src|href)="https?://(?!{own})', page)
+    assert "https://muhibkarim.me/" in page and "https://buymeacoffee.com/muhib.karim" in page
+    assert "img.shields.io" not in page
     graph = json.loads((out / "data" / "graph.json").read_text())
     ids = {n["id"] for n in graph["nodes"]}
     assert graph["parsed_by_lang"] == {"python": 10, "java": 7, "typescript": 13, "javascript": 11}

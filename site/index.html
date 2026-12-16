@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://img.shields.io; connect-src 'self'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
 <title>codegraph · cited answers about your code</title>
 <meta name="description" content="codegraph indexes Python, Java, TypeScript and JavaScript into a code graph and answers callers, callees, impact and search queries with file:line citations, from a CLI or an MCP server.">
 <link rel="canonical" href="https://muhib-karim.github.io/codegraph/">
@@ -27,20 +27,24 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="bar">
+<header class="bar" id="top">
   <a class="brand" href="#top" aria-label="codegraph home">
-    <svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="currentColor" stroke-width="4" fill="none"><path d="M14 16 44 10M14 16l14 32M44 10l12 26M28 48l28-12M28 48l-6 10"/></g><g fill="#5eead4"><circle cx="14" cy="16" r="7"/><circle cx="44" cy="10" r="6"/><circle cx="28" cy="48" r="8"/><circle cx="56" cy="36" r="6"/><circle cx="22" cy="58" r="4"/></g></svg>
+    <svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="currentColor" stroke-width="4" fill="none"><path d="M14 16 44 10M14 16l14 32M44 10l12 26M28 48l28-12M28 48l-6 10"/></g><g fill="#2dd4bf"><circle cx="14" cy="16" r="7"/><circle cx="44" cy="10" r="6"/><circle cx="28" cy="48" r="8"/><circle cx="56" cy="36" r="6"/><circle cx="22" cy="58" r="4"/></g></svg>
     <span>codegraph</span><small>v{{VERSION}}</small>
   </a>
   <nav aria-label="Sections">
-    <a href="#demo">Demo</a><a href="#quickstart">Quickstart</a><a href="#mcp">MCP</a><a href="#benchmark">Benchmark</a>
+    <a href="#demo">Demo</a>
+    <a href="#quickstart">Quickstart</a>
+    <a href="#mcp">MCP</a>
+    <a href="#benchmark">Benchmark</a>
     <a class="gh" href="https://github.com/muhib-karim/codegraph">GitHub</a>
   </nav>
 </header>
 
 <main id="main">
-<section class="hero" id="top">
+<section class="hero">
   <div class="hero-copy">
+    <p class="eyebrow">Deterministic static graph · Python, Java, TS, JS</p>
     <h1>Ask who calls what. Get <span class="cite">file:line</span> answers.</h1>
   </div>
   <div class="hero-install">
@@ -67,7 +71,7 @@
     </figure>
     <aside class="inspector" aria-label="Query panel">
       <label for="find">Find a symbol</label>
-      <input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="scale, Circle.area, Emitter.emit…" aria-controls="matches">
+      <input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="scale, Circle.area, Emitter.emit" aria-controls="matches">
       <div id="matches" class="matches" role="listbox" aria-label="Matching symbols" hidden></div>
       <div class="selected" aria-live="polite">
         <h3 id="sel-name">—</h3>
@@ -132,10 +136,12 @@ args = ["mcp", "--repo", "/abs/repo"]</code></pre>
   <h2 id="bench-title">Benchmark</h2>
   <p class="lede narrow">Three pinned public repositories, cloned and indexed on the GitHub-hosted Linux runner by the <code>benchmark</code> CI job. The numbers below are copied from one run, unchanged.</p>
   {{BENCH_TABLE}}
-  <h3>Optional Rust CSR accelerator (<code>codegraph_fast</code>)</h3>
+  <h3 class="subhead">Optional Rust CSR accelerator (<code>codegraph_fast</code>)</h3>
   <p class="lede narrow">Build <code>rust/codegraph_fast</code> with <code>maturin build --release</code> for parallel Rayon file hashing and an in-memory CSR graph engine with iterative Tarjan SCC (falls back transparently to pure Python when absent or with <code>CODEGRAPH_DISABLE_RUST=1</code>).</p>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Rust accelerator benchmarks">
-  <table><thead><tr><th scope="col">Operation (1,503 files · 6,611 symbols)</th><th scope="col">Baseline ms</th><th scope="col">Opt Python ms</th><th scope="col">Rust ms</th><th scope="col">Speedup</th></tr></thead><tbody>
+  <table>
+  <caption class="sr-only">Rust codegraph_fast CSR engine compared against pure Python baselines</caption>
+  <thead><tr><th scope="col">Operation (1,503 files · 6,611 symbols)</th><th scope="col">Baseline ms</th><th scope="col">Opt Python ms</th><th scope="col">Rust ms</th><th scope="col">Speedup</th></tr></thead><tbody>
   <tr><th scope="row">walk_and_hash</th><td>35.302</td><td>25.112</td><td>6.167</td><td>5.72x</td></tr>
   <tr><th scope="row">callers (depth 2)</th><td>10.411</td><td>2.340</td><td>2.437</td><td>4.27x</td></tr>
   <tr><th scope="row">blast / impact (depth 3)</th><td>9.080</td><td>0.019</td><td>0.013</td><td>698.46x</td></tr>
@@ -148,18 +154,10 @@ args = ["mcp", "--repo", "/abs/repo"]</code></pre>
 </main>
 
 <footer class="foot">
-  <p>Static analysis has limits: reflection, framework wiring and runtime dispatch are only partly visible, and TypeScript path aliases are not resolved. Dead-code results are candidates.</p>
-  <p><a href="https://github.com/muhib-karim/codegraph#readme">README</a> · <a href="https://github.com/muhib-karim/codegraph/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/muhib-karim/codegraph/blob/main/docs/MCP.md">MCP guide</a> · MIT licence</p>
-  <!-- REPO_BADGES_BAR:START -->
-<div class="repo-badges-bar">
-  <a href="https://github.com/muhib-karim/codegraph/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/v/release/muhib-karim/codegraph?style=for-the-badge&color=F6B13E&label=Release" alt="Latest Release"></a>
-  <a href="https://github.com/muhib-karim/codegraph/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/codegraph?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars"></a>
-  <a href="https://github.com/muhib-karim/codegraph/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/codegraph?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
-  <a href="https://github.com/muhib-karim/codegraph/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/codegraph?style=for-the-badge&color=A78BFA&label=License" alt="License"></a>
-  <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee"></a>
-</div>
-<!-- REPO_BADGES_BAR:END -->
-<div class="bmc-support-wrap"><a class="bmc-support-btn" href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
+  <div class="foot-in">
+    <p class="foot-note">Static analysis has limits: reflection, framework wiring and runtime dispatch are only partly visible, and TypeScript path aliases are not resolved. Dead-code results are candidates.</p>
+    <p class="foot-links"><a href="https://github.com/muhib-karim/codegraph#readme">README</a> · <a href="https://github.com/muhib-karim/codegraph/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/muhib-karim/codegraph/blob/main/docs/MCP.md">MCP guide</a> · <a href="https://muhibkarim.me/">muhibkarim.me</a> · <a href="https://buymeacoffee.com/muhib.karim">Buy Me a Coffee</a> · MIT licence</p>
+  </div>
 </footer>
 </body>
 </html>

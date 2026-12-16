@@ -5,11 +5,12 @@
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let WIDTH = 960;
-let HEIGHT = 600;
+let HEIGHT = 690;
 const DEFAULT_SYMBOL = 'web/src/util.ts::scale/1';
 const GROUP_TITLES = {
   mini: 'mini/ · Python + Java',
   workflow: 'workflow/ · Python + Java',
+  workflow_ts: 'workflow_ts/ · TypeScript',
   web: 'web/ · TypeScript',
   webjs: 'webjs/ · JavaScript',
 };
@@ -57,7 +58,7 @@ function simulate(members, links, rand) {
         let dx = a.x - b.x;
         let dy = a.y - b.y;
         const d2 = dx * dx + dy * dy + 0.01;
-        const force = 700 / d2;
+        const force = 1200 / d2;
         dx *= force; dy *= force;
         a.vx += dx; a.vy += dy; b.vx -= dx; b.vy -= dy;
       }
@@ -68,7 +69,7 @@ function simulate(members, links, rand) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      const pull = (d - 40) * 0.03;
+      const pull = (d - 48) * 0.03;
       a.vx += (dx / d) * pull; a.vy += (dy / d) * pull;
       b.vx -= (dx / d) * pull; b.vy -= (dy / d) * pull;
     }
@@ -100,20 +101,52 @@ function layout(nodes, edges) {
     const xs = [...local.values()].map((p) => p.x);
     const ys = [...local.values()].map((p) => p.y);
     const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const left = (i % cols) * cellW;
+    const isOddLast = cols > 1 && groups.length % cols === 1 && i === groups.length - 1;
+    const left = isOddLast ? (WIDTH - cellW) / 2 : (i % cols) * cellW;
     const top = Math.floor(i / cols) * cellH;
-    const padX = 70;
-    const padTop = 46;
-    const padBottom = i >= groups.length - cols ? 64 : 26;
+    const padX = 76;
+    const padTop = 48;
+    const padBottom = i >= groups.length - cols ? 72 : 30;
     const scale = Math.min(
       (cellW - 2 * padX) / (maxX - minX || 1),
       (cellH - padTop - padBottom) / (maxY - minY || 1),
-      2.2,
+      1.95,
     );
     const offX = left + (cellW - (maxX - minX) * scale) / 2;
     const offY = top + padTop + (cellH - padTop - padBottom - (maxY - minY) * scale) / 2;
+    const placed = [];
     for (const [id, p] of local) {
-      pos.set(id, { x: offX + (p.x - minX) * scale, y: offY + (p.y - minY) * scale });
+      const pt = { id, x: offX + (p.x - minX) * scale, y: offY + (p.y - minY) * scale };
+      pos.set(id, pt);
+      placed.push(pt);
+    }
+    // Enforce minimum screen-space clearance so node labels (placed at x+10) never collide.
+    const minXBound = left + 52;
+    const maxXBound = left + cellW - 76;
+    const minYBound = top + padTop;
+    const maxYBound = top + cellH - padBottom;
+    for (let iter = 0; iter < 40; iter++) {
+      for (let a = 0; a < placed.length; a++) {
+        for (let b = a + 1; b < placed.length; b++) {
+          const pa = placed[a];
+          const pb = placed[b];
+          const dx = pb.x - pa.x;
+          const dy = pb.y - pa.y;
+          if (Math.abs(dy) < 22 && Math.abs(dx) < 58) {
+            const sx = dx >= 0 ? 1 : -1;
+            const sy = dy >= 0 ? 1 : -1;
+            pa.x -= sx * 2.5; pb.x += sx * 2.5;
+            pa.y -= sy * 1.4; pb.y += sy * 1.4;
+          } else if (dx * dx + dy * dy < 32 * 32) {
+            const d = Math.hypot(dx, dy) || 1;
+            const push = (32 - d) * 0.35;
+            pa.x -= (dx / d) * push; pa.y -= (dy / d) * push;
+            pb.x += (dx / d) * push; pb.y += (dy / d) * push;
+          }
+        }
+        placed[a].x = Math.max(minXBound, Math.min(maxXBound, placed[a].x));
+        placed[a].y = Math.max(minYBound, Math.min(maxYBound, placed[a].y));
+      }
     }
     labels.push({ group: g, x: left + 22, y: top + 26 });
   });

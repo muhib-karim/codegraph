@@ -229,3 +229,20 @@ td { color: var(--text); font-family: var(--mono); font-size: 0.84rem; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
   svg.focused .edge.lit.draw { stroke-dasharray: none; }
 }
+
+.bmc-support-wrap { display: flex; justify-content: center; margin: 16px 0 8px; }
+.bmc-support-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #FFDD00;
+  color: #0B1320;
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 8px;
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.2;
+  border: 1px solid #E5C100;
+}
+.bmc-support-btn:hover { background: #F5D000; color: #0B1320; }

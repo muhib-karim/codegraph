@@ -2,7 +2,7 @@
 
 Command: `codegraph eval`
 
-codegraph 1.1.0; question schema 1; 74 questions; k=5.
+codegraph 1.2.0; question schema 1; 74 questions; k=5.
 
 Questions SHA-256: `df674dc628ea02c4a73ca4838828bc9ab08bacbad180c403cd98d4f262779d03`
 

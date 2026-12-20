@@ -1,8 +1,23 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-12-21
 
 ### Added
+
+- Keyset pagination inside the database query layer (`queries.keyset_page`) for
+  `callers` (incoming calls and references), `callees`, `inherits` and
+  `impact`/`blast`: CLI `--limit`/`--cursor` on `callers`, `callees` and
+  `blast`/`impact`, and a `cursor` parameter on the MCP tools. Cursors name a
+  sort-key position, so pages stay stable when earlier rows change; responses
+  include `next_cursor`, `total` and `truncated`.
+- TS/JS monorepo resolution: `tsconfig.json`/`jsconfig.json` `paths` and
+  `baseUrl` (with relative `extends` chains) plus workspace `package.json`
+  `exports` maps (`*` patterns, `types`/`import`/`require`/`default` conditions)
+  and `types`/`module`/`main` fallback. Includes the `monorepo` fixture and
+  tests; `node_modules` packages stay external.
+- Concurrent reader test for atomic snapshot replacement: a reader opening the
+  snapshot during repeated re-indexing sees a complete old or new graph, never a
+  partial one.
 
 - Optional native Rust accelerator crate `rust/codegraph_fast/` (PyO3 + maturin + Rayon) providing a parallel file walker/SHA-256 hasher, a Compressed Sparse Row (CSR) graph engine for `callers`/`callees`/`inherits`/`blast`/`dead_code`/`search`, and iterative Tarjan SCC / dead-island cycle detection (`queries.tarjan_scc`, `queries.dead_islands`), wired transparently through `codegraph/accel.py` with a 100%-parity pure-Python fallback (`CODEGRAPH_DISABLE_RUST=1`).
 - Reproducible accelerator benchmark (`benchmarks/bench_rust_accel.py`) and Rust-vs-Python parity & resilience tests (`tests/test_rust_accel.py`).
@@ -36,6 +51,9 @@
 
 ### Fixed
 
+- Bumped `github/codeql-action/init` and `github/codeql-action/analyze` pins to
+  `536ab0cf61cdc964bbc218ac93b5274e7c297b2c` (v4), applying the Dependabot
+  github-actions group bump manually.
 - Eliminated N+1 per-candidate Cypher queries in `dead_code` (up to 42.6x faster) and per-hop query overhead in `blast`/`impact` (698.5x faster) via the in-memory CSR engine.
 - Eliminated O(N²) `list.pop(0)` BFS in `Resolver.mro()`, memoized MRO/module-path lookups, and pre-indexed per-file imports and class members in `resolve.py`.
 - Atomic snapshot replacement in `store.write()`: builds into a staging file and commits with `os.replace()` so a mid-index failure never destroys an existing graph.

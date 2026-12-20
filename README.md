@@ -123,11 +123,32 @@ Useful options:
 - A symbol can be a bare name, a qualified name, or a full `path::qualname/arity` ID.
 - `--in FILE` picks the definition in one file when a name is ambiguous.
 - `--scope PREFIX` keeps only results under a path prefix.
+- `--limit N` and `--cursor C` page through `callers`, `callees` and `blast`/`impact` with keyset cursors (see Pagination below).
 
 The exit code is 0 for a completed query, including an empty result. It is 2
-for an unknown target and 1 for a database or operational error. The explorer
-and MCP server read the database; indexing rebuilds it in place, so close them
-before you re-index.
+for an unknown target and 1 for a database or operational error. Indexing builds
+a staging snapshot and replaces the database atomically (`os.replace`), so a
+reader that opened the old snapshot keeps a complete old graph until it reopens;
+new connections see the complete new graph.
+
+### Pagination
+
+`callers`, `callees` and `impact`/`blast` accept `--limit N` and `--cursor C`.
+A page returns `next_cursor` in `--json` output (text output prints
+`# next cursor: ...` on stderr); pass it back as `--cursor` to continue after
+the last row of the previous page:
+
+```sh
+codegraph callers make --repo tests/fixtures/mini --limit 1 --json
+codegraph callers make --repo tests/fixtures/mini --limit 1 --cursor CURSOR --json
+```
+
+Cursors are keyset positions in the query's deterministic order, so a page
+stays stable when rows before the cursor are added or removed between requests.
+`callers` covers incoming calls and value references; `impact`/`blast` walks
+reverse calls, references and inheritance up to `--depth N` (default 3, 0 =
+unbounded), printing the `file:line` citation and the depth for every affected
+site.
 
 ### Languages
 
@@ -139,8 +160,20 @@ before you re-index.
 | JavaScript | `.js` `.jsx` `.mjs` `.cjs` | ES imports, CommonJS `require`/`module.exports`, classes, arrow functions |
 
 Relative JS/TS specifiers resolve in Node/TypeScript order (`./x` tries
-`x.ts`, `x.tsx`, ... then `x/index.*`; `./x.js` also finds `x.ts`). Package
-imports and `tsconfig` path aliases are treated as external.
+`x.ts`, `x.tsx`, ... then `x/index.*`; `./x.js` also finds `x.ts`).
+
+Bare specifiers resolve inside the repository when the repository's config
+maps them (read at index time):
+
+- `tsconfig.json`/`jsconfig.json`: `compilerOptions.paths` (exact and `*`
+  wildcard patterns, multiple targets tried in order), `compilerOptions.baseUrl`
+  lookups and relative `extends` chains. The nearest config whose directory
+  contains the importing file applies; `baseUrl` stays anchored to the config
+  that declared it, and a child config overrides `paths`/`baseUrl`.
+- Workspace `package.json`: `exports` subpath maps with `*` patterns and
+  `types`/`import`/`require`/`default` conditions, falling back to
+  `types`/`module`/`main` (and `index.*`) when there is no `exports`.
+- `node_modules` is not indexed, so third-party packages stay external.
 
 ## MCP server
 
@@ -184,9 +217,10 @@ symlinks that point outside are rejected with a tool error.
 
 An agent should call `index_status` first. It reports parser coverage and
 whether the snapshot is stale, by comparing SHA-256 content hashes and listing
-added and deleted files. Responses include `results`, `total`, `truncated` and
-`next_offset`; tools accept `limit` (1 to 100) and `offset`. Traversal depth is
-1 to 10. Definitions have confidence `exact`; relationship results keep the
+added and deleted files. Responses include `results`, `total`, `truncated`,
+`next_offset` and, for `callers`/`callees`/`inherits`/`impact`/`blast_radius`,
+`next_cursor` when more rows exist; tools accept `limit` (1 to 100), `offset`
+and a keyset `cursor` (pass `next_cursor` back). Traversal depth is 1 to 10. Definitions have confidence `exact`; relationship results keep the
 tag stored on the graph edge. An empty answer is an empty result list, never an
 invented citation. Stdout carries only the protocol. See the
 [MCP specification](https://modelcontextprotocol.io/specification).
@@ -371,23 +405,25 @@ evaluation artifacts that are not part of this repository.
 - Java overloads are resolved by arity, not by argument types. JavaScript calls
   are not arity-checked, because the language allows any argument count;
   TypeScript calls are checked against declared parameters.
-- TypeScript `tsconfig` path aliases, package `exports` maps and calls across
-  language boundaries are not resolved.
+- Calls across language boundaries are not resolved. TS/JS monorepo resolution
+  covers repo-local `tsconfig` `paths`/`baseUrl` and workspace package
+  `exports`/`main`; `node_modules`, TypeScript project references and path
+  mappings that point outside the repository stay external.
 - A bare name prefers an exact qualified-name match, so a top-level function
   can hide methods with the same name. Use a qualified name or full ID instead.
 - A dead-code result is an unused candidate under local analysis. It is not
   proof that the code is unreachable. Exported JS/TS symbols are `possible`.
 - The evaluation fixtures are small and were written for this project. They
   are not an independent benchmark.
-- The snapshot is rebuilt in place, so indexing must not run while the
-  explorer or MCP server is reading it.
+- Indexing replaces the snapshot atomically; an already-open reader keeps the
+  old complete snapshot until it reconnects, so long-lived servers should be
+  reopened to see a rebuild.
 - The explorer and the freshness checks assume a trusted local repository.
 - On syntactically invalid files, parser recovery can keep partial symbols.
 
 ## Roadmap
 
-1. `tsconfig` paths and package `exports` resolution for monorepos.
-2. Overload resolution by argument type, and explicit candidate sets for
+1. Overload resolution by argument type, and explicit candidate sets for
    dynamic dispatch.
 3. ~~Atomic snapshot replacement~~ (implemented via staging DB + `os.replace`).
 4. Pagination inside the database, and evaluation on larger, independently
@@ -431,7 +467,7 @@ button reads [`CITATION.cff`](CITATION.cff)):
   author  = {Karim, Muhib},
   title   = {codegraph: a cited code-structure index for Python, Java and TypeScript/JavaScript, with a labelled retrieval evaluation},
   year    = {2026},
-  version = {1.1.0},
+  version = {1.2.0},
   url     = {https://github.com/muhib-karim/codegraph}
 }
 ```
@@ -459,9 +495,9 @@ Browser tests are optional and skip when no browser is installed.
 ### Container
 
 ```sh
-docker build -t codegraph:1.1.0 .
-docker run --rm -v "$PWD/tests/fixtures/mini:/repo" codegraph:1.1.0 index /repo
-docker run --rm -v "$PWD/tests/fixtures/mini:/repo:ro" codegraph:1.1.0 callers make --repo /repo
+docker build -t codegraph:1.2.0 .
+docker run --rm -v "$PWD/tests/fixtures/mini:/repo" codegraph:1.2.0 index /repo
+docker run --rm -v "$PWD/tests/fixtures/mini:/repo:ro" codegraph:1.2.0 callers make --repo /repo
 ```
 
 The container runs as UID 10001. For indexing, the mounted repository must be

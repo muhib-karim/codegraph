@@ -1,0 +1,4 @@
+{
+  "name": "@demo/cli",
+  "main": "./lib/main.js"
+}

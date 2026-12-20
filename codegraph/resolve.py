@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .jsconfig import MonorepoConfig
 from .model import CallSite, FileInfo, Import, Ref, Symbol
 
 # (kind, value, reason): kind is sym | module | local | external | None; value is a
@@ -80,8 +81,9 @@ def arity_ok(sym: Symbol, argc: int, splat: bool = False) -> bool:
 
 
 class Resolver:
-    def __init__(self, files: dict[str, FileInfo]) -> None:
+    def __init__(self, files: dict[str, FileInfo], monorepo: MonorepoConfig | None = None) -> None:
         self.files: dict[str, FileInfo] = files
+        self.monorepo = monorepo
         self.sym: dict[str, Symbol] = {}
         self.children: defaultdict[str, list[Symbol]] = defaultdict(list)  # parent id -> kids
         self.by_name: defaultdict[tuple[str, str], list[Symbol]] = defaultdict(list)
@@ -402,14 +404,8 @@ class Resolver:
         return None, None, ""
 
     # ---------- JS/TS scope resolution ----------
-    def js_module_file(self, fi: FileInfo, spec: str) -> str | None:
-        """Resolve a relative import specifier to a repo JS/TS file, or None (package/external)."""
-        if not spec.startswith("."):
-            return None
-        key = (fi.path, spec)
-        if key in self._js_mod_cache:
-            return self._js_mod_cache[key]
-        base = posixpath.normpath(posixpath.join(posixpath.dirname(fi.path), spec))
+    @staticmethod
+    def _js_candidates(base: str) -> list[str]:
         stem, ext = posixpath.splitext(base)
         cands = [base] if ext in JS_EXTS else []
         ts_ext = _JS_OUT_TO_TS.get(ext)
@@ -417,12 +413,33 @@ class Resolver:
             cands.append(stem + ts_ext)
         cands.extend(base + e for e in JS_EXTS)
         cands.extend(posixpath.join(base, "index" + e) for e in JS_EXTS)
-        found: str | None = None
+        return cands
+
+    def _first_js_file(self, cands: Sequence[str]) -> str | None:
         for c in cands:
             target_fi = self.files.get(c)
             if target_fi is not None and target_fi.lang in JS:
-                found = c
-                break
+                return c
+        return None
+
+    def js_module_file(self, fi: FileInfo, spec: str) -> str | None:
+        """Resolve an import specifier to a repo JS/TS file, or None (external).
+
+        Relative specifiers follow Node/TypeScript extension order. Bare specifiers
+        use the repository's tsconfig `paths`/`baseUrl` and package `exports` when
+        available; otherwise they stay external."""
+        key = (fi.path, spec)
+        if key in self._js_mod_cache:
+            return self._js_mod_cache[key]
+        found: str | None = None
+        if spec.startswith("."):
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(fi.path), spec))
+            found = self._first_js_file(self._js_candidates(base))
+        elif self.monorepo is not None:
+            for base in self.monorepo.resolve(fi.path, spec):
+                found = self._first_js_file(self._js_candidates(base))
+                if found is not None:
+                    break
         self._js_mod_cache[key] = found
         return found
 

@@ -1,0 +1,12 @@
+{
+  "name": "@demo/shared",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./src/index.ts"
+    },
+    "./helpers": {
+      "import": "./src/helpers.ts"
+    }
+  }
+}

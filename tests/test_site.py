@@ -35,7 +35,7 @@ def test_site_build(tmp_path):
     assert "img.shields.io" not in page
     graph = json.loads((out / "data" / "graph.json").read_text())
     ids = {n["id"] for n in graph["nodes"]}
-    assert graph["parsed_by_lang"] == {"python": 10, "java": 7, "typescript": 13, "javascript": 11}
+    assert graph["parsed_by_lang"] == {"python": 10, "java": 7, "typescript": 19, "javascript": 12}
     assert all(e["source"] in ids and e["target"] in ids for e in graph["edges"])
     assert {n["group"] for n in graph["nodes"]} == {
         "mini",
@@ -43,6 +43,7 @@ def test_site_build(tmp_path):
         "workflow_ts",
         "web",
         "webjs",
+        "monorepo",
     }
     assert "web/src/util.ts::scale/1" in ids  # the demo's default selection
     js = (out / "demo.js").read_text()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -193,6 +194,75 @@ def test_atomic_store_write_preserves_existing_db_on_failure(
     assert db_path.exists()
     assert db_path.read_bytes() == original_bytes
     assert not list(tmp_path.glob("graph.lbug.tmp.*"))
+
+
+def test_concurrent_reader_sees_old_or_new_snapshot_never_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader opening the DB while index() rebuilds sees a complete old or new graph."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    app = repo / "app.py"
+
+    def source(callers: int) -> str:
+        lines = ["def make():", "    return 1", ""]
+        for i in range(callers):
+            lines += ["", f"def caller_{i}():", "    return make()", ""]
+        return "\n".join(lines)
+
+    def expected_callers(text: str) -> int:
+        return text.count("return make()")
+
+    generations = [2, 6, 2, 6, 2, 6, 2, 6]
+    app.write_text(source(generations[0]))
+    db_path = tmp_path / "graph.lbug"
+    index(str(repo), str(db_path))
+
+    stop = threading.Event()
+    anomalies: list[str] = []
+    reads = 0
+    reads_lock = threading.Lock()
+
+    def reader() -> None:
+        nonlocal reads
+        while not stop.is_set():
+            try:
+                with GraphService(str(db_path)) as svc:
+                    res = svc.query("callers", "make")
+                rows = res["results"]
+                count = len(rows)
+                if count not in generations:
+                    anomalies.append(f"partial snapshot: {count} caller rows")
+                elif res["total"] != count:
+                    anomalies.append(f"total {res['total']} != rows {count}")
+                else:
+                    # All rows must come from one generation of the source file.
+                    cites = sorted(r["citation"] for r in rows)
+                    if len(set(cites)) != count:
+                        anomalies.append(f"duplicate citations: {cites}")
+                    max_line = max(int(c.split(":")[1]) for c in cites)
+                    expected_max = 6 + (count - 1) * 4
+                    if max_line != expected_max:
+                        anomalies.append(f"mixed snapshot: {cites}")
+                with reads_lock:
+                    reads += 1
+            except Exception as e:  # a reader must never fail mid-rebuild
+                anomalies.append(f"{type(e).__name__}: {e}")
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    try:
+        for count in generations[1:]:
+            app.write_text(source(count))
+            index(str(repo), str(db_path))
+    finally:
+        stop.set()
+        thread.join(timeout=30)
+    assert reads > 0
+    assert not anomalies, anomalies[:5]
+    with GraphService(str(db_path)) as svc:
+        final = svc.query("callers", "make")
+    assert final["total"] == expected_callers(source(generations[-1]))
 
 
 def test_service_prefix_and_status_both_engines(

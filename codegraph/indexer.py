@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from typing import Any
 
-from . import extract_java, extract_python, extract_ts, store
+from . import extract_java, extract_python, extract_ts, jsconfig, store
 from .discover import PARSED_LANGS, discover_and_hash
 from .model import FileInfo
 from .resolve import Graph, Resolver
@@ -37,7 +37,7 @@ def build(root: str) -> tuple[Graph, list[str]]:
             except Exception as e:  # keep indexing; record the failure
                 errors.append(f"{rel}: {type(e).__name__}: {e}")
         files[rel] = FileInfo(path=rel, lang=lang, loc=loc, parsed=False, content_hash=digest)
-    graph = Resolver(files).run()
+    graph = Resolver(files, jsconfig.load(root)).run()
     return graph, errors
 
 

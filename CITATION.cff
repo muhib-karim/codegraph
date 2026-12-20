@@ -15,8 +15,8 @@ authors:
 repository-code: "https://github.com/muhib-karim/codegraph"
 url: "https://muhib-karim.github.io/codegraph/"
 license: MIT
-version: 1.1.0
-date-released: "2026-10-22"
+version: 1.2.0
+date-released: "2026-12-21"
 keywords:
   - code-search
   - static-analysis

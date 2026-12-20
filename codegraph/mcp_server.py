@@ -48,19 +48,40 @@ def create_server(db_path: str) -> FastMCP:
         depth: int = 1,
         limit: int = 100,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
-        """Incoming calls AND value references, with use-site citations. Depth 1..10."""
+        """Incoming calls AND value references, with use-site citations. Depth 1..10.
+        Pass next_cursor back as cursor for keyset pagination."""
         return graph.query(
-            "callers", symbol, in_file=in_file, scope=scope, depth=depth, limit=limit, offset=offset
+            "callers",
+            symbol,
+            in_file=in_file,
+            scope=scope,
+            depth=depth,
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
         )
 
     @server.tool(annotations=annotations)
     def callees(
-        symbol: str, in_file: str = "", scope: str = "", limit: int = 100, offset: int = 0
+        symbol: str,
+        in_file: str = "",
+        scope: str = "",
+        limit: int = 100,
+        offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
-        """Direct outgoing calls, with call-site citations and target definitions."""
+        """Direct outgoing calls, with call-site citations and target definitions.
+        Pass next_cursor back as cursor for keyset pagination."""
         return graph.query(
-            "callees", symbol, in_file=in_file, scope=scope, limit=limit, offset=offset
+            "callees",
+            symbol,
+            in_file=in_file,
+            scope=scope,
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
         )
 
     @server.tool(annotations=annotations)
@@ -72,8 +93,10 @@ def create_server(db_path: str) -> FastMCP:
         depth: int = 3,
         limit: int = 100,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
-        """Descendants or ancestors, citing the declaring class. Depth 1..10 (default 3)."""
+        """Descendants or ancestors, citing the declaring class. Depth 1..10 (default 3).
+        Pass next_cursor back as cursor for keyset pagination."""
         return graph.query(
             "inherits",
             symbol,
@@ -83,6 +106,7 @@ def create_server(db_path: str) -> FastMCP:
             depth=depth,
             limit=limit,
             offset=offset,
+            cursor=cursor,
         )
 
     @server.tool(annotations=annotations)
@@ -106,10 +130,19 @@ def create_server(db_path: str) -> FastMCP:
         depth: int = 3,
         limit: int = 100,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
-        """Reverse calls, references and inheritance for a symbol or indexed file; depth 1..10."""
+        """Reverse calls, references and inheritance for a symbol or indexed file; depth 1..10.
+        Pass next_cursor back as cursor for keyset pagination."""
         return graph.query(
-            "blast", target, in_file=in_file, scope=scope, depth=depth, limit=limit, offset=offset
+            "blast",
+            target,
+            in_file=in_file,
+            scope=scope,
+            depth=depth,
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
         )
 
     @server.tool(annotations=annotations)
@@ -120,11 +153,20 @@ def create_server(db_path: str) -> FastMCP:
         depth: int = 3,
         limit: int = 100,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
         """What a change to a symbol or indexed file can affect: reverse calls, references
-        and inheritance, with depth 1..10 (default 3). Same answer as blast_radius."""
+        and inheritance, with depth 1..10 (default 3). Same answer as blast_radius.
+        Pass next_cursor back as cursor for keyset pagination."""
         return graph.query(
-            "impact", target, in_file=in_file, scope=scope, depth=depth, limit=limit, offset=offset
+            "impact",
+            target,
+            in_file=in_file,
+            scope=scope,
+            depth=depth,
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
         )
 
     @server.tool(annotations=annotations)

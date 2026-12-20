@@ -98,6 +98,7 @@ class GraphService:
         confidence: str = "all",
         limit: int = 100,
         offset: int = 0,
+        cursor: str = "",
     ) -> Record:
         self.path(in_file)
         self.path(scope, prefix=True)
@@ -156,12 +157,32 @@ class GraphService:
             if fpath not in checked:
                 self.path(fpath)
                 checked.add(fpath)
+        if cursor:
+            if kind not in queries.KEYSET_KINDS:
+                raise ValueError(f"{kind} does not support cursor pagination")
+            paged = queries.keyset_page(kind, results, limit, cursor)
+            return {
+                "schema_version": SCHEMA_VERSION,
+                "command": kind,
+                "resolved": resolved,
+                "depth": depth,
+                "results": paged["results"],
+                "total": paged["total"],
+                "next_offset": paged["offset"] + limit if paged["truncated"] else None,
+                "next_cursor": paged["next_cursor"],
+                "truncated": paged["truncated"],
+            }
+        page = self.page(results, limit, offset)
+        if kind in queries.KEYSET_KINDS and page["truncated"] and page["results"]:
+            page["next_cursor"] = queries.encode_cursor(
+                kind, queries.row_key(kind, page["results"][-1])
+            )
         return {
             "schema_version": SCHEMA_VERSION,
             "command": kind,
             "resolved": resolved,
             "depth": depth,
-            **self.page(results, limit, offset),
+            **page,
         }
 
     def status(self, limit: int = 100, offset: int = 0) -> Record:

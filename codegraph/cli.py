@@ -80,6 +80,8 @@ def emit(
         elif command == "callees":
             cols.append(r["def"])
         print("\t".join(str(c) for c in cols))
+    if extra and extra.get("next_cursor"):
+        print(f"# next cursor: {extra['next_cursor']}", file=sys.stderr)
     if not results:
         print(f"# no results ({command} {query})", file=sys.stderr)
 
@@ -143,7 +145,23 @@ def run_query(
         except queries.NotFound as e:
             emit(args, command, query, [], [], db, error=f"not found: {e}")
             return 2
-        emit(args, command, query, resolved, results, db)
+        limit = getattr(args, "limit", 0)
+        cursor = getattr(args, "cursor", "")
+        extra: dict[str, Any] = {}
+        if limit or cursor:
+            try:
+                paged = queries.keyset_page(command, results, limit or 100, cursor)
+            except ValueError as e:
+                print(f"error: {e}", file=sys.stderr)
+                return 1
+            results = paged["results"]
+            extra = {
+                "total": paged["total"],
+                "offset": paged["offset"],
+                "next_cursor": paged["next_cursor"],
+                "truncated": paged["truncated"],
+            }
+        emit(args, command, query, resolved, results, db, extra=extra)
         return 0
     finally:
         conn.close()
@@ -166,6 +184,12 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--compact", action="store_true", help="single-line JSON")
         p.add_argument("--scope", default="", help="only report results under this path prefix")
 
+    def paging(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--limit", type=int, default=0, help="rows per page; enables keyset pagination"
+        )
+        p.add_argument("--cursor", default="", help="next_cursor value from the previous page")
+
     p = sub.add_parser("index", help="build the graph for a repo")
     p.add_argument("path", nargs="?", default=".")
     p.add_argument("--db")
@@ -178,11 +202,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--depth", type=int, default=1)
     common(p)
+    paging(p)
 
     p = sub.add_parser("callees", help="what a symbol calls directly")
     p.add_argument("symbol")
     p.add_argument("--in", dest="in_file", default="")
     common(p)
+    paging(p)
 
     p = sub.add_parser("search", help="find symbols by name substring")
     p.add_argument("query")
@@ -212,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--in", dest="in_file", default="")
     p.add_argument("--depth", type=int, default=3, help="0 = unbounded")
     common(p)
+    paging(p)
 
     p = sub.add_parser("stats", help="index metadata and coverage")
     p.add_argument("--db")

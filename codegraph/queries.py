@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import bisect
+import json
 from typing import Any
 
 from . import accel
@@ -11,9 +14,75 @@ Rows = list[dict[str, Any]]
 SYM_COLS = "s.id, s.qualname, s.kind, s.file, s.line, s.name, s.visibility, s.parent_id, s.entry_reason, s.lang"
 CODE_KINDS = list(accel.CODE_KINDS)
 
+# Query kinds whose rows carry a deterministic sort key and support keyset pagination.
+KEYSET_KINDS = ("callers", "callees", "blast", "impact", "inherits")
+
 
 class NotFound(Exception):
     pass
+
+
+def _norm_kind(kind: str) -> str:
+    return "blast" if kind == "impact" else kind
+
+
+def row_key(kind: str, row: dict[str, Any]) -> tuple[Any, ...]:
+    """Sort-position key of a result row in the engine's deterministic output order."""
+    if _norm_kind(kind) == "callees":
+        return (row["file"], row["line"], row.get("symbol", ""))
+    return (row["file"], row["line"], row.get("qualname", ""), row.get("depth", 0))
+
+
+def encode_cursor(kind: str, key: tuple[Any, ...]) -> str:
+    """Opaque cursor naming a row by its sort key: base64url of a small JSON payload."""
+    payload = json.dumps({"kind": _norm_kind(kind), "key": list(key)}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+
+
+def decode_cursor(kind: str, cursor: str) -> tuple[Any, ...]:
+    pad = "=" * (-len(cursor) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor + pad))
+    except (ValueError, TypeError) as e:
+        raise ValueError("invalid cursor") from e
+    if not isinstance(payload, dict) or payload.get("kind") != _norm_kind(kind):
+        raise ValueError("cursor does not match this query")
+    key = payload.get("key")
+    width = 3 if _norm_kind(kind) == "callees" else 4
+    if (
+        not isinstance(key, list)
+        or len(key) != width
+        or not isinstance(key[0], str)
+        or not isinstance(key[1], int)
+        or not isinstance(key[2], str)
+        or (width == 4 and not isinstance(key[3], int))
+    ):
+        raise ValueError("invalid cursor")
+    return tuple(key)
+
+
+def keyset_page(kind: str, rows: Rows, limit: int, cursor: str = "") -> dict[str, Any]:
+    """Keyset pagination over a query's deterministic sort order.
+
+    The cursor names the last row of the previous page by its sort key, so paging
+    stays stable when rows before it are added or removed between requests, unlike
+    an offset, which silently skips or repeats rows after any change."""
+    if _norm_kind(kind) not in KEYSET_KINDS:
+        raise ValueError(f"{kind} does not support cursor pagination")
+    if not 1 <= limit <= 1000:
+        raise ValueError("limit must be 1..1000")
+    keys = [row_key(kind, r) for r in rows]
+    start = bisect.bisect_right(keys, decode_cursor(kind, cursor)) if cursor else 0
+    end = min(start + limit, len(rows))
+    page = rows[start:end]
+    more = end < len(rows)
+    return {
+        "results": page,
+        "total": len(rows),
+        "offset": start,
+        "next_cursor": encode_cursor(kind, keys[end - 1]) if more and page else None,
+        "truncated": more,
+    }
 
 
 def _rows(conn: Any, q: str, params: dict[str, Any] | None = None) -> list[Any]:

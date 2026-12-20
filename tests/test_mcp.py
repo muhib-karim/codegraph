@@ -98,6 +98,34 @@ def test_all_tools_through_sdk(mcp_db):
     assert hashlib.sha256(mcp_db.read_bytes()).hexdigest() == before
 
 
+def test_mcp_keyset_cursor_pagination(mcp_db):
+    async def exercise():
+        async with create_connected_server_and_client_session(
+            create_server(str(mcp_db))
+        ) as session:
+            full = await session.call_tool("callers", {"symbol": "make"})
+            rows = full.structuredContent["results"]
+            first = await session.call_tool("callers", {"symbol": "make", "limit": 1})
+            assert first.structuredContent["next_cursor"]
+            assert first.structuredContent["results"] == rows[:1]
+            second = await session.call_tool(
+                "callers",
+                {"symbol": "make", "limit": 1, "cursor": first.structuredContent["next_cursor"]},
+            )
+            assert second.structuredContent["results"] == rows[1:]
+            assert second.structuredContent["next_cursor"] is None
+            assert second.structuredContent["truncated"] is False
+            bad = await session.call_tool("callers", {"symbol": "make", "cursor": "!!!bad!!!"})
+            assert bad.isError and "cursor" in bad.content[0].text
+            cross = await session.call_tool(
+                "callees",
+                {"symbol": "main", "cursor": first.structuredContent["next_cursor"]},
+            )
+            assert cross.isError and "does not match" in cross.content[0].text
+
+    anyio.run(exercise)
+
+
 def test_stdio_config_roundtrip(tmp_path):
     # The exact README JSON is parsed, with only its two documented absolute paths substituted.
     readme = Path("README.md").read_text()
